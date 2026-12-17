@@ -140,10 +140,10 @@ st.title("📊 Análise de Produção Científica - PGCM UERJ")
 
 # --- Carregamento e Processamento dos Dados ---
 # Carrega os arquivos Qualis diretamente da pasta 'data'
-main_qualis_path = os.path.join("data", "qualis_final.xlsx")
+main_qualis_path = os.path.join("data", "revistas_desde_2017.xlsx")
 
 if not os.path.exists(main_qualis_path):
-    st.error(f"Arquivo Qualis não encontrado na pasta 'data'. Certifique-se que 'qualis_final.xlsx' está no lugar certo.")
+    st.error(f"Arquivo Qualis não encontrado na pasta 'data'. Certifique-se que 'revistas_desde_2017.xlsx' está no lugar certo.")
     st.stop()
 
 qualis_df = load_qualis_data(main_qualis_path)

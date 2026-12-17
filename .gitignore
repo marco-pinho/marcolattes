@@ -5,3 +5,4 @@ __pycache__/
 # planilhas auxiliares: so a qualis_final vai para o GitHub
 data/*
 !data/qualis_final.xlsx
+!data/revistas_desde_2017.xlsx
