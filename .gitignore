@@ -1,3 +1,7 @@
 antigos/
 .venv/
 revisao_scopus/
+__pycache__/
+# planilhas auxiliares: so a qualis_final vai para o GitHub
+data/*
+!data/qualis_final.xlsx
