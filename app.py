@@ -52,7 +52,7 @@ def process_all_html_files():
                 with open(file_path, 'r', encoding='latin-1') as f:
                     html_content = f.read()
 
-                soup = BeautifulSoup(html_content, 'lxml')
+                soup = BeautifulSoup(html_content, 'html.parser')
                 nome_arquivo = os.path.splitext(os.path.basename(file_path))[0]
 
                 articles = soup.select("#artigos-completos .artigo-completo")
