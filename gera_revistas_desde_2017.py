@@ -18,6 +18,8 @@ SAIDA = os.path.join("data", "revistas_desde_2017.xlsx")
 CONFERENCIA = os.path.join("revistas_desde_2017", "conferencia_revistas_desde_2017.xlsx")
 # ISSNs que o Lattes exporta para a mesma revista mas que nada no Scopus/nome liga
 EQUIVALENTES = {"3086-3910": "1806-3756"}  # JBP (ver observacao na qualis_final)
+# nomes errados na qualis_final (conferido pelo DOI dos artigos)
+NOMES_CORRIGIDOS = {"2688-6146": "eJHaem"}  # nao e a European Journal of Haematology (DOI 10.1002/jha2)
 OCTIL_PARA_QUALIS = {f"Octil_{i}": q for i, q in enumerate(["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"], 1)}
 
 # --- Artigos dos curriculos ---
@@ -50,6 +52,7 @@ qualis = pd.read_excel(os.path.join("data", "qualis_final.xlsx"))
 qualis = qualis.rename(columns={"Unnamed: 4": "observacao"}).drop(columns=["Unnamed: 8", "Unnamed: 9"])
 # a qualis_final tem ISSNs repetidos; o app usa a primeira ocorrencia
 df = qualis[qualis["ISSN"].isin(uso.index)].drop_duplicates("ISSN").copy()
+df["nome"] = df["ISSN"].map(NOMES_CORRIGIDOS).fillna(df["nome"])
 
 # --- Agrupa ISSNs da mesma revista (impresso x online) ---
 scopus = pd.read_excel(os.path.join("revisao_scopus", "scopus_percentil.xlsx"), sheet_name="scopus")
