@@ -112,7 +112,7 @@ df["scopus_revisado"] = df["grupo"].map(ref["scopus_revisado"])
 df["octil_revisado"] = df["grupo"].map(ref["octil_revisado"])
 df["qualis"] = df["octil_revisado"].map(OCTIL_PARA_QUALIS).fillna("C")
 
-colunas = ["ISSN", "nome", "qualis", "scopus", "observacao", "octil", "scopus_revisado",
+colunas = ["ISSN", "nome", "qualis", "observacao", "scopus_revisado",
            "octil_revisado", "qualis_anterior", "ISSNs_todos", "n_artigos_2017"]
 saida = df.sort_values(["nome_norm", "ISSN"])
 saida[colunas].to_excel(SAIDA, index=False)
