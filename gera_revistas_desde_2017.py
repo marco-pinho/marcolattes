@@ -5,6 +5,9 @@
   melhor percentil entre as categorias, ano completo mais recente.
 - Uma linha por ISSN: impresso e online da mesma revista ficam em linhas separadas,
   para o app achar o artigo pelo ISSN que o docente usou.
+- JIF Percentile da Web of Science lido das exportacoes do JCR salvas em jcr/ (uma por
+  categoria); vale o maior entre as categorias.
+- Regra do PGCM: pontua pelo maior percentil, Scopus ou WoS (coluna fonte_escolhida).
 - Todos os ISSNs da mesma revista recebem a mesma classificacao: o melhor percentil do
   grupo; octil = 8 - floor(percentil / 12.5); qualis = Octil_1..8 -> A1..B4; sem dado -> C.
 - Nome e qualis_anterior vem da qualis_final; revista fora dela usa o nome do Lattes.
@@ -177,10 +180,38 @@ ref = (df.assign(_s=df["status_scopus"].map(ordem_status))
 p = df["grupo"].map(ref["percentil"])
 df["scopus_revisado"] = p / 100
 df["octil_revisado"] = p.map(lambda x: octil(x) if pd.notna(x) else None).fillna(df["grupo"].map(ref["status_scopus"]))
-df["qualis"] = df["octil_revisado"].map(OCTIL_PARA_QUALIS).fillna("C")
 
-colunas = ["ISSN", "nome", "qualis", "observacao", "scopus_revisado",
-           "octil_revisado", "qualis_anterior", "ISSNs_todos", "n_artigos_2017"]
+# --- Web of Science: JIF Percentile das exportacoes do JCR em jcr/ (uma por categoria) ---
+jcr = []
+for arq in sorted(Path("jcr").glob("*.xls*")):
+    t = pd.read_excel(arq, header=2)
+    t = t[t["Category"].notna()]
+    for col in ("ISSN", "eISSN"):
+        jcr.append(t[[col, "JIF Percentile", "Category"]].rename(columns={col: "ISSN"}))
+jcr = pd.concat(jcr) if jcr else pd.DataFrame(columns=["ISSN", "JIF Percentile", "Category"])
+jcr["JIF Percentile"] = pd.to_numeric(jcr["JIF Percentile"], errors="coerce")
+jcr = (jcr.dropna(subset=["ISSN", "JIF Percentile"]).assign(ISSN=lambda t: t["ISSN"].str.upper())
+       .sort_values("JIF Percentile", ascending=False).drop_duplicates("ISSN").set_index("ISSN"))
+df["_wos"] = df["ISSN"].map(jcr["JIF Percentile"])
+df["_cat_wos"] = df["ISSN"].map(jcr["Category"])
+ref_wos = df.sort_values("_wos", ascending=False, na_position="last").drop_duplicates("grupo").set_index("grupo")
+pw = df["grupo"].map(ref_wos["_wos"])
+df["percentil_wos"] = pw / 100
+df["categoria_wos"] = df["grupo"].map(ref_wos["_cat_wos"]).where(pw.notna())
+df["octil_wos"] = pw.map(lambda x: octil(x) if pd.notna(x) else None)
+
+# --- Pontua pelo maior percentil (Scopus ou WoS), regra do PGCM ---
+final = pd.concat([p, pw], axis=1).max(axis=1)
+df["fonte_escolhida"] = None
+df.loc[p.notna() & (pw.isna() | (p > pw)), "fonte_escolhida"] = "Scopus"
+df.loc[pw.notna() & (p.isna() | (pw > p)), "fonte_escolhida"] = "WoS"
+df.loc[p.notna() & pw.notna() & (p == pw), "fonte_escolhida"] = "Scopus = WoS"
+df["octil_final"] = final.map(lambda x: octil(x) if pd.notna(x) else None)
+df["qualis"] = df["octil_final"].map(OCTIL_PARA_QUALIS).fillna("C")
+
+colunas = ["ISSN", "nome", "qualis", "observacao", "scopus_revisado", "octil_revisado",
+           "percentil_wos", "categoria_wos", "octil_wos", "fonte_escolhida", "octil_final",
+           "qualis_anterior", "ISSNs_todos", "n_artigos_2017"]
 saida = df.sort_values(["nome_norm", "ISSN"])
 saida[colunas].to_excel(SAIDA, index=False)
 
@@ -202,3 +233,5 @@ print(f"Linhas (ISSNs) na planilha: {len(saida)} | revistas: {saida['grupo'].nun
 print(f"Com percentil no Scopus: {saida['scopus_revisado'].notna().sum()} ISSNs")
 print(f"Revistas com mais de um ISSN: {mesclados['grupo'].nunique()}")
 print(f"ISSNs fora da qualis_final (incluidos pelo nome do Lattes): {len(fora)}")
+print(f"Arquivos JCR lidos: {len(list(Path('jcr').glob('*.xls*')))} | ISSNs com percentil WoS: {saida['percentil_wos'].notna().sum()}")
+print("Fonte do percentil usado:", saida["fonte_escolhida"].value_counts().to_dict())

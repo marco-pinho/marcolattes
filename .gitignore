@@ -6,3 +6,5 @@ __pycache__/
 data/*
 !data/qualis_final.xlsx
 !data/revistas_desde_2017.xlsx
+# exportacoes brutas do JCR (termos de uso da Clarivate): ficam so no computador
+jcr/
