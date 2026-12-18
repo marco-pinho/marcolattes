@@ -6,6 +6,7 @@
 - Todos os ISSNs da mesma revista recebem a mesma classificacao: o melhor percentil
   CiteScore (scopus_revisado) do grupo; qualis = octil (Octil_1..8 -> A1..B4; sem dado -> C).
 """
+import math
 import os
 import re
 import unicodedata
@@ -20,7 +21,15 @@ CONFERENCIA = os.path.join("revistas_desde_2017", "conferencia_revistas_desde_20
 EQUIVALENTES = {"3086-3910": "1806-3756"}  # JBP (ver observacao na qualis_final)
 # nomes errados na qualis_final (conferido pelo DOI dos artigos)
 NOMES_CORRIGIDOS = {"2688-6146": "eJHaem"}  # nao e a European Journal of Haematology (DOI 10.1002/jha2)
-OCTIL_PARA_QUALIS = {f"Octil_{i}": q for i, q in enumerate(["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"], 1)}
+# revistas que o Scopus cadastra com outro ISSN: percentil CiteScore conferido na API em 2026-12-17
+# (planilha ISSN -> percentil, ISSN no Scopus)
+PERCENTIL_OUTRO_ISSN = {
+    "1678-7099": (42, "0100-3984"),  # Radiologia Brasileira, 2025
+    "1676-0611": (43, "1678-6424"),  # Biota Neotropica, 2025
+    "1980-5438": (11, "0103-5665"),  # Psicologia Clinica (PUC-Rio), 2022
+    "3025-4796": (51, "2158-8333"),  # Innovations in Clinical Neuroscience, 2025 (ISSN nao confirmado)
+}
+OCTIL_PARA_QUALIS ={f"Octil_{i}": q for i, q in enumerate(["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"], 1)}
 
 # --- Artigos dos curriculos ---
 artigos = []
@@ -103,6 +112,12 @@ df["grupo"] = df["ISSN"].map(raiz)
 df["ISSNs_todos"] = df.groupby("grupo")["ISSN"].transform(lambda s: "; ".join(sorted(s)))
 df["artigos_neste_ISSN"] = df["ISSN"].map(uso)
 df["n_artigos_2017"] = df.groupby("grupo")["artigos_neste_ISSN"].transform("sum")
+
+for issn, (p, issn_scopus) in PERCENTIL_OUTRO_ISSN.items():
+    sel = df["ISSN"] == issn
+    df.loc[sel, "scopus_revisado"] = p / 100
+    df.loc[sel, "octil_revisado"] = f"Octil_{min(8, max(1, 8 - math.floor(p / 12.5)))}"
+    df.loc[sel, "observacao"] = f"percentil do Scopus pelo ISSN {issn_scopus}"
 
 # --- Classificacao unica por revista: melhor percentil do grupo ---
 ref = (df.sort_values(["scopus_revisado", "artigos_neste_ISSN"], ascending=False, na_position="last")
