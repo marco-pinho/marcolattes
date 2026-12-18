@@ -1,35 +1,82 @@
 """Gera data/revistas_desde_2017.xlsx, a planilha de pontuacao lida pelo app.
 
-- So revistas com artigo de algum docente (permanente ou colaborador) de 2017 em diante.
+- Toda revista com artigo de algum docente (permanente ou colaborador) de 2017 em diante.
+- Percentil CiteScore buscado na hora na API do Scopus (chave em ~/.elsevier_key.txt):
+  melhor percentil entre as categorias, ano completo mais recente.
 - Uma linha por ISSN: impresso e online da mesma revista ficam em linhas separadas,
   para o app achar o artigo pelo ISSN que o docente usou.
-- Todos os ISSNs da mesma revista recebem a mesma classificacao: o melhor percentil
-  CiteScore (scopus_revisado) do grupo; qualis = octil (Octil_1..8 -> A1..B4; sem dado -> C).
+- Todos os ISSNs da mesma revista recebem a mesma classificacao: o melhor percentil do
+  grupo; octil = 8 - floor(percentil / 12.5); qualis = Octil_1..8 -> A1..B4; sem dado -> C.
+- Nome e qualis_anterior vem da qualis_final; revista fora dela usa o nome do Lattes.
 """
 import math
 import os
 import re
+import time
 import unicodedata
+from pathlib import Path
 
 import pandas as pd
+import requests
 from bs4 import BeautifulSoup
 
 ANO_MINIMO = 2017
 SAIDA = os.path.join("data", "revistas_desde_2017.xlsx")
 CONFERENCIA = os.path.join("revistas_desde_2017", "conferencia_revistas_desde_2017.xlsx")
+KEY = Path.home().joinpath(".elsevier_key.txt").read_text().strip()
+URL = "https://api.elsevier.com/content/serial/title"
 # ISSNs que o Lattes exporta para a mesma revista mas que nada no Scopus/nome liga
 EQUIVALENTES = {"3086-3910": "1806-3756"}  # JBP (ver observacao na qualis_final)
 # nomes errados na qualis_final (conferido pelo DOI dos artigos)
 NOMES_CORRIGIDOS = {"2688-6146": "eJHaem"}  # nao e a European Journal of Haematology (DOI 10.1002/jha2)
-# revistas que o Scopus cadastra com outro ISSN: percentil CiteScore conferido na API em 2026-12-17
-# (planilha ISSN -> percentil, ISSN no Scopus)
-PERCENTIL_OUTRO_ISSN = {
-    "1678-7099": (42, "0100-3984"),  # Radiologia Brasileira, 2025
-    "1676-0611": (43, "1678-6424"),  # Biota Neotropica, 2025
-    "1980-5438": (11, "0103-5665"),  # Psicologia Clinica (PUC-Rio), 2022
-    "3025-4796": (51, "2158-8333"),  # Innovations in Clinical Neuroscience, 2025 (ISSN nao confirmado)
+# revistas que o Scopus cadastra com outro ISSN (ISSN do Lattes -> ISSN no Scopus)
+ISSN_NO_SCOPUS = {
+    "1678-7099": "0100-3984",  # Radiologia Brasileira
+    "1676-0611": "1678-6424",  # Biota Neotropica
+    "1980-5438": "0103-5665",  # Psicologia Clinica (PUC-Rio)
+    "3025-4796": "2158-8333",  # Innovations in Clinical Neuroscience (ISSN nao confirmado)
 }
-OCTIL_PARA_QUALIS ={f"Octil_{i}": q for i, q in enumerate(["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"], 1)}
+OCTIL_PARA_QUALIS = {f"Octil_{i}": q for i, q in enumerate(["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"], 1)}
+
+
+def octil(p):
+    return f"Octil_{min(8, max(1, 8 - math.floor(p / 12.5)))}"
+
+
+def melhor_percentil(entry):
+    """Melhor percentil entre as categorias no ano CiteScore completo mais recente."""
+    anos = entry.get("citeScoreYearInfoList", {}).get("citeScoreYearInfo", [])
+    for ano in sorted(anos, key=lambda a: a["@year"], reverse=True):
+        if ano.get("@status") != "Complete":
+            continue
+        ranks = [r for info in ano.get("citeScoreInformationList", [])
+                 for ci in info.get("citeScoreInfo", [])
+                 for r in ci.get("citeScoreSubjectRank", [])]
+        if ranks:
+            return int(max(ranks, key=lambda r: int(r["percentile"]))["percentile"])
+    return None
+
+
+def consulta_scopus(issns):
+    """ISSN -> (titulo, percentil ou None, status). Para com erro se a API falhar."""
+    res = {}
+    issns = sorted(issns)
+    for i in range(0, len(issns), 25):
+        lote = issns[i:i + 25]
+        resp = requests.get(URL, params={"issn": ",".join(lote), "view": "CITESCORE"},
+                            headers={"X-ELS-APIKey": KEY, "Accept": "application/json"}, timeout=60)
+        if resp.status_code != 404:
+            resp.raise_for_status()
+        entries = [] if resp.status_code == 404 else resp.json()["serial-metadata-response"].get("entry", [])
+        achados = {e[k].upper(): e for e in entries for k in ("prism:issn", "prism:eIssn") if e.get(k)}
+        for issn in lote:
+            e = achados.get(issn.replace("-", "")) or achados.get(issn)
+            p = melhor_percentil(e) if e else None
+            res[issn] = (e.get("dc:title") if e else None, p,
+                         "ok" if p is not None else ("Sem CiteScore" if e else "Não encontrada no Scopus"))
+        time.sleep(0.4)  # limite da API: ~3 consultas/s
+    return res
+
 
 # --- Artigos dos curriculos ---
 artigos = []
@@ -47,7 +94,7 @@ for pasta in ["permanentes", "colaboradores"]:
             m = re.search(r"(?<=issn=)([A-Za-z0-9]{4})([A-Za-z0-9]{4})", cvuri.get("cvuri", ""))
             revista = re.search(r"(?<=nomePeriodico=).+$", cvuri.get("cvuri", ""))
             artigos.append({
-                "ISSN": f"{m.group(1)}-{m.group(2)}" if m else None,
+                "ISSN": f"{m.group(1)}-{m.group(2)}".upper() if m else None,
                 "Revista_Lattes": revista.group(0).strip() if revista else None,
                 "Ano": pd.to_numeric(ano.get_text(strip=True), errors="coerce"),
             })
@@ -56,17 +103,26 @@ art = pd.DataFrame(artigos)
 recentes = art[(art["Ano"] >= ANO_MINIMO) & art["ISSN"].notna()]
 uso = recentes["ISSN"].value_counts()
 
-# --- Filtra a qualis_final ---
+# --- Uma linha por ISSN usado; dados de nome vem da qualis_final ---
 qualis = pd.read_excel(os.path.join("data", "qualis_final.xlsx"))
-qualis = qualis.rename(columns={"Unnamed: 4": "observacao"}).drop(columns=["Unnamed: 8", "Unnamed: 9"])
-# a qualis_final tem ISSNs repetidos; o app usa a primeira ocorrencia
-df = qualis[qualis["ISSN"].isin(uso.index)].drop_duplicates("ISSN").copy()
-df["nome"] = df["ISSN"].map(NOMES_CORRIGIDOS).fillna(df["nome"])
+qualis = qualis.rename(columns={"Unnamed: 4": "observacao", "qualis": "qualis_original"})
+# a qualis_final tem ISSNs repetidos; usa a primeira ocorrencia
+qualis = qualis.drop_duplicates("ISSN")[["ISSN", "nome", "observacao", "qualis_anterior", "qualis_original"]]
+df = pd.DataFrame({"ISSN": uso.index}).merge(qualis, on="ISSN", how="left")
+df["na_qualis_final"] = df["ISSN"].isin(qualis["ISSN"])
+nome_lattes = recentes.groupby("ISSN")["Revista_Lattes"].agg(lambda s: s.mode().iat[0])
+df["nome"] = df["ISSN"].map(NOMES_CORRIGIDOS).fillna(df["nome"]).fillna(df["ISSN"].map(nome_lattes))
+
+# --- Percentil no Scopus ---
+df["issn_consulta"] = df["ISSN"].map(ISSN_NO_SCOPUS).fillna(df["ISSN"])
+scopus = consulta_scopus(set(df["issn_consulta"]))
+df["titulo_scopus"] = df["issn_consulta"].map(lambda i: scopus[i][0])
+df["percentil"] = df["issn_consulta"].map(lambda i: scopus[i][1])
+df["status_scopus"] = df["issn_consulta"].map(lambda i: scopus[i][2])
+outro = df["ISSN"] != df["issn_consulta"]
+df.loc[outro, "observacao"] = "percentil do Scopus pelo ISSN " + df.loc[outro, "issn_consulta"]
 
 # --- Agrupa ISSNs da mesma revista (impresso x online) ---
-scopus = pd.read_excel(os.path.join("revisao_scopus", "scopus_percentil.xlsx"), sheet_name="scopus")
-df["titulo_scopus"] = df["ISSN"].map(scopus.drop_duplicates("ISSN").set_index("ISSN")["titulo_scopus"])
-
 SUFIXOS = r"\((ONLINE|IMPRESSO|PRINT|ELECTRONIC|ELETRONICO|EN LINEA|EM LINHA|INTERNET|CD-ROM|TESTO STAMPATO|ED\. IMPRESSA)[^)]*\)"
 
 
@@ -113,18 +169,14 @@ df["ISSNs_todos"] = df.groupby("grupo")["ISSN"].transform(lambda s: "; ".join(so
 df["artigos_neste_ISSN"] = df["ISSN"].map(uso)
 df["n_artigos_2017"] = df.groupby("grupo")["artigos_neste_ISSN"].transform("sum")
 
-for issn, (p, issn_scopus) in PERCENTIL_OUTRO_ISSN.items():
-    sel = df["ISSN"] == issn
-    df.loc[sel, "scopus_revisado"] = p / 100
-    df.loc[sel, "octil_revisado"] = f"Octil_{min(8, max(1, 8 - math.floor(p / 12.5)))}"
-    df.loc[sel, "observacao"] = f"percentil do Scopus pelo ISSN {issn_scopus}"
-
 # --- Classificacao unica por revista: melhor percentil do grupo ---
-ref = (df.sort_values(["scopus_revisado", "artigos_neste_ISSN"], ascending=False, na_position="last")
+ordem_status = {"ok": 0, "Sem CiteScore": 1, "Não encontrada no Scopus": 2}
+ref = (df.assign(_s=df["status_scopus"].map(ordem_status))
+       .sort_values(["percentil", "_s", "artigos_neste_ISSN"], ascending=[False, True, False], na_position="last")
        .drop_duplicates("grupo").set_index("grupo"))
-df["qualis_original"] = df["qualis"]
-df["scopus_revisado"] = df["grupo"].map(ref["scopus_revisado"])
-df["octil_revisado"] = df["grupo"].map(ref["octil_revisado"])
+p = df["grupo"].map(ref["percentil"])
+df["scopus_revisado"] = p / 100
+df["octil_revisado"] = p.map(lambda x: octil(x) if pd.notna(x) else None).fillna(df["grupo"].map(ref["status_scopus"]))
 df["qualis"] = df["octil_revisado"].map(OCTIL_PARA_QUALIS).fillna("C")
 
 colunas = ["ISSN", "nome", "qualis", "observacao", "scopus_revisado",
@@ -134,19 +186,19 @@ saida[colunas].to_excel(SAIDA, index=False)
 
 # --- Planilha de conferencia ---
 mesclados = saida[saida["grupo"].duplicated(keep=False)]
-mudou = saida[saida["qualis_original"].fillna("vazio") != saida["qualis"]]
-faltando = (recentes[~recentes["ISSN"].isin(qualis["ISSN"])]
-            .groupby(["ISSN", "Revista_Lattes"]).size().reset_index(name="n_artigos"))
+mudou = saida[saida["na_qualis_final"] & (saida["qualis_original"].fillna("vazio") != saida["qualis"])]
+fora = saida[~saida["na_qualis_final"]]
 os.makedirs(os.path.dirname(CONFERENCIA), exist_ok=True)
 with pd.ExcelWriter(CONFERENCIA) as w:
     mesclados[["ISSNs_todos", "ISSN", "nome", "titulo_scopus", "artigos_neste_ISSN", "qualis_original",
                "qualis", "octil_revisado", "scopus_revisado"]].to_excel(w, sheet_name="ISSNs_mesclados", index=False)
     mudou[["ISSN", "nome", "qualis_original", "qualis", "octil_revisado", "scopus_revisado",
            "artigos_neste_ISSN"]].to_excel(w, sheet_name="qualis_alterado", index=False)
-    faltando.to_excel(w, sheet_name="sem_qualis_final", index=False)
+    fora[["ISSN", "nome", "qualis", "octil_revisado", "titulo_scopus",
+          "artigos_neste_ISSN"]].to_excel(w, sheet_name="fora_da_qualis_final", index=False)
 
 print(f"Artigos {ANO_MINIMO}+: {len(recentes)} | ISSNs distintos: {len(uso)}")
 print(f"Linhas (ISSNs) na planilha: {len(saida)} | revistas: {saida['grupo'].nunique()}")
+print(f"Com percentil no Scopus: {saida['scopus_revisado'].notna().sum()} ISSNs")
 print(f"Revistas com mais de um ISSN: {mesclados['grupo'].nunique()}")
-print(f"ISSNs com qualis alterado em relacao a qualis_final: {len(mudou)}")
-print(f"ISSNs sem correspondencia na qualis_final: {faltando['ISSN'].nunique()}")
+print(f"ISSNs fora da qualis_final (incluidos pelo nome do Lattes): {len(fora)}")
