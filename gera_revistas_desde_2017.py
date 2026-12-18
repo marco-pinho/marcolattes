@@ -11,10 +11,14 @@
 - Todos os ISSNs da mesma revista recebem a mesma classificacao: o melhor percentil do
   grupo; octil = 8 - floor(percentil / 12.5); qualis = Octil_1..8 -> A1..B4; sem dado -> C.
 - Nome e qualis_anterior vem da qualis_final; revista fora dela usa o nome do Lattes.
+
+Uso: python gera_revistas_desde_2017.py           (consulta todos os ISSNs no Scopus)
+     python gera_revistas_desde_2017.py --cache   (reusa a ultima consulta; so ISSNs novos)
 """
 import math
 import os
 import re
+import sys
 import time
 import unicodedata
 from pathlib import Path
@@ -26,6 +30,7 @@ from bs4 import BeautifulSoup
 ANO_MINIMO = 2017
 SAIDA = os.path.join("data", "revistas_desde_2017.xlsx")
 CONFERENCIA = os.path.join("revistas_desde_2017", "conferencia_revistas_desde_2017.xlsx")
+CACHE_SCOPUS = Path("revistas_desde_2017") / "cache_scopus.csv"
 KEY = Path.home().joinpath(".elsevier_key.txt").read_text().strip()
 URL = "https://api.elsevier.com/content/serial/title"
 # ISSNs que o Lattes exporta para a mesma revista mas que nada no Scopus/nome liga
@@ -118,7 +123,17 @@ df["nome"] = df["ISSN"].map(NOMES_CORRIGIDOS).fillna(df["nome"]).fillna(df["ISSN
 
 # --- Percentil no Scopus ---
 df["issn_consulta"] = df["ISSN"].map(ISSN_NO_SCOPUS).fillna(df["ISSN"])
-scopus = consulta_scopus(set(df["issn_consulta"]))
+# --cache: reaproveita a ultima consulta e so pergunta a API pelos ISSNs novos
+scopus = {}
+if "--cache" in sys.argv and CACHE_SCOPUS.exists():
+    c = pd.read_csv(CACHE_SCOPUS, dtype={"percentil": "Int64"})
+    scopus = {r.ISSN: (None if pd.isna(r.titulo) else r.titulo, None if pd.isna(r.percentil) else int(r.percentil),
+                       r.status) for r in c.itertuples()}
+faltam = set(df["issn_consulta"]) - set(scopus)
+print(f"Consultando o Scopus: {len(faltam)} ISSNs ({len(scopus)} vindos do cache)")
+scopus.update(consulta_scopus(faltam))
+pd.DataFrame([(k, *v) for k, v in scopus.items()], columns=["ISSN", "titulo", "percentil", "status"]).to_csv(
+    CACHE_SCOPUS, index=False, encoding="utf-8-sig")
 df["titulo_scopus"] = df["issn_consulta"].map(lambda i: scopus[i][0])
 df["percentil"] = df["issn_consulta"].map(lambda i: scopus[i][1])
 df["status_scopus"] = df["issn_consulta"].map(lambda i: scopus[i][2])
