@@ -36,7 +36,8 @@ URL = "https://api.elsevier.com/content/serial/title"
 # ISSNs que o Lattes exporta para a mesma revista mas que nada no Scopus/nome liga
 EQUIVALENTES = {"3086-3910": "1806-3756"}  # JBP (ver observacao na qualis_final)
 # nomes errados na qualis_final (conferido pelo DOI dos artigos)
-NOMES_CORRIGIDOS = {"2688-6146": "eJHaem"}  # nao e a European Journal of Haematology (DOI 10.1002/jha2)
+NOMES_CORRIGIDOS = {"2688-6146": "eJHaem",  # nao e a European Journal of Haematology (DOI 10.1002/jha2)
+                    "2471-2531": "PAIN Reports"}  # qualis_final traz "INAUGURAL REVIEW SERIES"
 # revistas que o Scopus cadastra com outro ISSN (ISSN do Lattes -> ISSN no Scopus)
 ISSN_NO_SCOPUS = {
     "1678-7099": "0100-3984",  # Radiologia Brasileira
